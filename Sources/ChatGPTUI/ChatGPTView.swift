@@ -4,6 +4,9 @@
     /// A backend-independent, interactive interface study. Supply `ChatState.onAction` to integrate a host.
     public struct ChatGPTView: View {
         @Environment(\.colorScheme) private var colorScheme
+    /// 结构级读到的真实 safeAreaInsets（状态栏/ Home 条高度）。写在结构体这一层，
+    /// 在任何 ignoresSafeArea 之上，不会被清零；顶栏/输入框靠它给自己补 inset。
+    @Environment(\.safeAreaInsets) private var safeAreaInsets
         @Bindable private var state: ChatState
         @State private var composerFocused = false
         @State private var searchPresented = false
@@ -186,39 +189,7 @@
         private var mainContent: some View {
             VStack(spacing: 0) {
                 if [.chat, .work].contains(state.page) {
-                    if state.editingMessageID != nil {
-                        HStack {
-                            Button {
-                                state.cancelEditing()
-                                composerFocused = false
-                            } label: {
-                                GlassCircle(symbol: "xmark")
-                            }.accessibilityLabel("Cancel editing")
-                            Spacer()
-                            Text("Edit message").font(.system(size: 17, weight: .semibold))
-                            Spacer()
-                            Color.clear.frame(width: 44, height: 44)
-                        }.padding(.horizontal, 16).padding(.top, 2)
-                    } else {
-                        topBar.padding(.horizontal, 16).padding(.top, 2)
-                    }
-                    if state.speakingMessage != nil { readAloudPlayer.padding(.horizontal, 10).padding(.top, 16) }
-                    if state.editingMessageID != nil {
-                        Spacer()
-                    } else if state.messages.isEmpty {
-                        home.frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else {
-                        conversation
-                    }
-                    Group {
-                        if state.composerMode == .dictating {
-                            dictationComposer.padding(.horizontal, 34)
-                        } else if compactComposer {
-                            compactComposerView.padding(.horizontal, 34)
-                        } else {
-                            composer.padding(.horizontal, 12)
-                        }
-                    }.padding(.bottom, 0)
+                    chatContent
                 } else if state.page == .about {
                     AboutSettingsView(state: state.settings, onBack: { state.goBack() })
                 } else if state.page == .workTask {
@@ -612,7 +583,86 @@
                     .onChange(of: state.messages.count) { _, _ in
                         withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
                     }
+                    // safeAreaInset 在先、ignoresSafeArea 在后：inset 栏按全高帧定位到屏幕顶/底，
+                    // 内容自动按栏高留空并滚到栏下；顺序反了顶栏就落不到状态栏下。
+                    // 顶栏/输入框的高度由 SwiftUI 按实际尺寸算，不手动写 contentInset，不双重留白。
+                    .safeAreaInset(edge: .top, spacing: 0) { topBarArea }
+                    .safeAreaInset(edge: .bottom, spacing: 0) { composerArea }
+                    .ignoresSafeArea(.container, edges: [.top, .bottom])
             }
+        }
+
+        /// 聊天分支（§3.2/§3.3）：内容全高铺到状态栏下，顶栏与输入框是 ScrollView 的
+        /// safeAreaInset（内容滚到它们下面），分账如下——
+        ///   - ScrollView 本身 ignoresSafeArea（上下），帧 = 全高；
+        ///   - safeAreaInset 的顶栏/输入框是唯一的 inset 来源（SwiftUI 按它们的实际高度
+        ///     给内容留空，不手动算 contentInset，不双重留白）；
+        ///   - 顶栏/输入框里再各补一份真实 safeAreaInsets（结构级 @Environment 读到，
+        ///     在 ignoresSafeArea 之上，不会被清零），按钮落在状态栏/ Home 条之外；
+        ///   - 顶栏整条盖 ultraThinMaterial，滚上来的内容在它下面是透的、不是糊的。
+        /// 根因说明：v2 §3.2 已证实“状态栏没被占用”和“顶部、底部被裁”是两个问题；
+        /// 旧结构是 VStack 上下拼接，内容物理上到不了顶栏下面，所以必须改结构。
+        /// 顶栏毛玻璃与 inset 需真机验收（见 build-log §3）。
+        private var chatContent: some View {
+            Group {
+                if state.editingMessageID != nil {
+                    // 编辑态：沿用旧行为（消息区留空，只留顶栏 + 输入框）。
+                    VStack(spacing: 0) {
+                        topBarArea
+                        Spacer()
+                        composerArea
+                    }
+                    .ignoresSafeArea(.container, edges: [.top, .bottom])
+                } else if state.messages.isEmpty {
+                    VStack(spacing: 0) {
+                        topBarArea
+                        home.frame(maxWidth: .infinity, maxHeight: .infinity)
+                        composerArea
+                    }
+                    .ignoresSafeArea(.container, edges: [.top, .bottom])
+                } else {
+                    conversation
+                }
+            }
+        }
+
+        /// 顶栏区：编辑横幅或 topBar + 朗读条；整条盖毛玻璃，内容滚到下面时可读。
+        private var topBarArea: some View {
+            VStack(spacing: 0) {
+                if state.editingMessageID != nil {
+                    HStack {
+                        Button {
+                            state.cancelEditing()
+                            composerFocused = false
+                        } label: {
+                            GlassCircle(symbol: "xmark")
+                        }.accessibilityLabel("Cancel editing")
+                        Spacer()
+                        Text("Edit message").font(.system(size: 17, weight: .semibold))
+                        Spacer()
+                        Color.clear.frame(width: 44, height: 44)
+                    }.padding(.horizontal, 16)
+                } else {
+                    topBar.padding(.horizontal, 16)
+                }
+                if state.speakingMessage != nil { readAloudPlayer.padding(.horizontal, 10).padding(.top, 16) }
+            }
+            .padding(.top, safeAreaInsets.top + 2)
+            .background(.ultraThinMaterial)
+        }
+
+        /// 输入框区：听写 / 紧凑 / 完整三态沿用旧代码，只改位置（safeAreaInset 的底栏）。
+        private var composerArea: some View {
+            Group {
+                if state.composerMode == .dictating {
+                    dictationComposer.padding(.horizontal, 34)
+                } else if compactComposer {
+                    compactComposerView.padding(.horizontal, 34)
+                } else {
+                    composer.padding(.horizontal, 12)
+                }
+            }
+            .padding(.bottom, safeAreaInsets.bottom)
         }
         private var compactComposer: Bool {
             !state.messages.isEmpty && !composerFocused && state.editingMessageID == nil
@@ -1068,33 +1118,40 @@
                                     Rectangle())
                             }.accessibilityIdentifier("explore.expand")
                         }
-                        Text("Pinned").font(.system(size: 17, weight: .semibold)).padding(.top, 26).padding(.bottom, 13)
-                        ForEach(
-                            ["Weekend reading list", "A new idea", "Learning SwiftUI", "Finances", "Health"].filter {
-                                state.search.isEmpty || $0.localizedCaseInsensitiveContains(state.search)
-                            }, id: \.self
-                        ) { title in
-                            Button {
-                                openSample(title)
-                            } label: {
-                                Label(title, systemImage: "bubble.left").font(.system(size: 17)).lineLimit(1).frame(
-                                    maxWidth: .infinity, alignment: .leading
-                                ).frame(height: 48)
+                        // 真实会话（宿主提供）：置顶在前、其余按宿主给的顺序；空时整个区不显示，
+                        // 不再写死 5 个假标题、不再用 openSample 编假消息。
+                        let pinnedSessions = state.drawerSessions.filter {
+                            $0.isPinned
+                                && (state.search.isEmpty || $0.title.localizedCaseInsensitiveContains(state.search))
+                        }
+                        let recentSessions = state.drawerSessions.filter {
+                            !$0.isPinned
+                                && (state.search.isEmpty || $0.title.localizedCaseInsensitiveContains(state.search))
+                        }
+                        if !pinnedSessions.isEmpty {
+                            Text("Pinned").font(.system(size: 17, weight: .semibold)).padding(.top, 26).padding(
+                                .bottom, 13)
+                            ForEach(pinnedSessions) { session in
+                                Button {
+                                    state.openDrawerSession(session.id)
+                                } label: {
+                                    Label(session.title, systemImage: "bubble.left").font(.system(size: 17)).lineLimit(
+                                        1
+                                    ).frame(maxWidth: .infinity, alignment: .leading).frame(height: 48)
+                                }
                             }
                         }
-                        Text("Recents").font(.system(size: 17, weight: .semibold)).padding(.top, 28).padding(
-                            .bottom, 14)
-                        ForEach(
-                            ["A thoughtful morning routine", "A trip to the coast", "Design notes"].filter {
-                                state.search.isEmpty || $0.localizedCaseInsensitiveContains(state.search)
-                            }, id: \.self
-                        ) { title in
-                            Button {
-                                openSample(title)
-                            } label: {
-                                Text(title).font(.system(size: 17)).lineLimit(1).frame(
-                                    maxWidth: .infinity, alignment: .leading
-                                ).frame(height: 48)
+                        if !recentSessions.isEmpty {
+                            Text("Recents").font(.system(size: 17, weight: .semibold)).padding(.top, 28).padding(
+                                .bottom, 14)
+                            ForEach(recentSessions) { session in
+                                Button {
+                                    state.openDrawerSession(session.id)
+                                } label: {
+                                    Text(session.title).font(.system(size: 17)).lineLimit(1).frame(
+                                        maxWidth: .infinity, alignment: .leading
+                                    ).frame(height: 48)
+                                }
                             }
                         }
                     }.padding(.horizontal, 24).padding(.bottom, 16)
@@ -1180,13 +1237,7 @@
                 state.clearCopyConfirmation(id: message.id)
             }
         }
-        private func openSample(_ title: String) {
-            state.newChat()
-            state.messages = [
-                .init(role: .user, text: title),
-                .init(role: .assistant, text: "Here's a place to begin. What would you like to explore together?")
-            ]
-        }
+        // openSample 已删：抽屉不再编假消息，真实会话走 state.openDrawerSession(_:)。
     }
     private struct AttachmentRoute: Identifiable { let id: String }
 

@@ -4,6 +4,11 @@ import Observation
 public struct SettingsModelOption: Identifiable, Equatable, Sendable {
     public let id: String
     public let title: String
+    /// 宿主（OpenChat 装配桥）用它把真实模型列表喂给壳；模块外可构造。
+    public init(id: String, title: String) {
+        self.id = id
+        self.title = title
+    }
 }
 public struct SettingsAccentOption: Identifiable, Equatable, Sendable {
     public let id: String

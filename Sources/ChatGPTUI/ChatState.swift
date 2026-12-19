@@ -27,6 +27,7 @@ public struct ChatMessage: Identifiable, Equatable, Sendable {
         context: ChatComposerContext? = nil)
     case stop, newChat, beginDictation, endDictation, beginVoice, endVoice
     case attach(String), selectModel(String), openDestination(String)
+    case openSession(String) // 宿主提供的真实会话（抽屉），见 ChatState.drawerSessions
     case copyMessage(UUID, String), feedback(UUID, MessageFeedback?), retry(originalID: UUID, responseID: UUID),
         readAloud(UUID, Bool), share(UUID)
     case submitFeedback(UUID, issue: String, details: String), branch(UUID)
@@ -44,6 +45,21 @@ public enum ChatPage: String, CaseIterable, Sendable {
     case health = "Health", finances = "Finances"
     case sites = "Sites", projects = "Projects", images = "Images", workTask = "Work task"
     case dot = "Your dot", scheduled = "Scheduled", space = "Space", codex = "Codex", explore = "Explore"
+}
+
+/// 抽屉里的一行真实会话（宿主提供，M5 HistoryBridge 的 SidebarRow 映射过来）。
+/// 壳只渲染，不决定排序、不编标题；空列表时抽屉不显示 Pinned/Recents 区。
+public struct DrawerSession: Identifiable, Equatable, Sendable {
+    public let id: String
+    public var title: String
+    public var preview: String?
+    public var isPinned: Bool
+    public init(id: String, title: String, preview: String? = nil, isPinned: Bool = false) {
+        self.id = id
+        self.title = title
+        self.preview = preview
+        self.isPinned = isPinned
+    }
 }
 
 /// Owns only presentation state. Hosts consume actions and supply content; no networking or device access.
@@ -91,6 +107,12 @@ public enum ChatPage: String, CaseIterable, Sendable {
     public var page: ChatPage = .chat
     private var navigationHistory: [ChatPage] = []
     public var model = "GPT-6"
+    /// 宿主提供的真实会话列表（抽屉用；空时抽屉不显示假标题）。
+    /// 由宿主（OpenChat 装配桥，M5）同步；壳只渲染、不编数据。
+    public var drawerSessions: [DrawerSession] = []
+    /// 宿主提供的真实模型列表（模型选择器用；空时用内置 demo 列表）。
+    /// 元素是 SettingsModelOption(id: 模型 id, title: 显示名）。
+    public var availableModels: [SettingsModelOption] = []
     public var search = ""
     public var searchCategory = "All"
     public var scheduled = ScheduledPresentationState()
@@ -366,6 +388,11 @@ public enum ChatPage: String, CaseIterable, Sendable {
     public func selectModel(_ value: String) {
         model = value
         onAction(.selectModel(value))
+    }
+    /// 打开抽屉里的一个真实会话：先合上抽屉，再把 id 发给宿主。
+    public func openDrawerSession(_ id: String) {
+        showsDrawer = false
+        onAction(.openSession(id))
     }
     public func setVoice(_ active: Bool) {
         guard active != showsVoice else { return }

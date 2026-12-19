@@ -84,22 +84,9 @@ public struct DotCallPresentation: Equatable, Sendable {
     public private(set) var messages: [DotMessage]
     public var onAction: (DotUIAction) -> Void = { _ in }
     public init(messages: [DotMessage]? = nil) {
-        self.messages =
-            messages ?? [
-                .init(text: "I’ll check the garden workshop guide for the suggested materials and preparation steps."),
-                .init(
-                    text:
-                        "The workshop includes five short activities, with a maximum of two projects per person. That is the full program; I haven’t checked which activities you’ve already tried.",
-                    linkLabel: "Community workshop guide."),
-                .init(
-                    text:
-                        "For the balcony planter, the next session begins Saturday at 9 AM. Bring two small containers and choose a sunny spot before you start. The guide includes a checklist for soil and watering.",
-                    linkLabel: "Planter instructions."),
-                .init(
-                    text:
-                        "One last reminder: the local library has a collection of gardening books available this week. You can review the catalog and decide which examples fit your space. Start with a guide to container gardens and a seasonal planting calendar.",
-                    linkLabel: "Library reading list.")
-            ]
+        // v1：Dot 只有消息，没有假示例内容。宿主不提供消息时为空，
+        // 不再内置 4 条花园 workshop 假消息。
+        self.messages = messages ?? []
     }
     public var replyMessage: DotMessage? { messages.first { $0.id == replyTo } }
     public var callPresentation: DotCallPresentation {

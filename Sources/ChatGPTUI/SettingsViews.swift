@@ -242,7 +242,11 @@
                         chevron: false, pickerIndicator: true
                     )
                     .accessibilityHidden(true)
-                    .overlay { NativeModelPicker(selectedID: state.model, onSelect: { state.selectModel($0) }) }
+                    .overlay {
+                        NativeModelPicker(
+                            selectedID: state.model, models: state.availableModels,
+                            onSelect: { state.selectModel($0) })
+                    }
                 }
                 sectionTitle("Suggestions")
                 GroupCard {
